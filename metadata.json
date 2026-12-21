@@ -1,0 +1,6 @@
+{
+  "name": "Controller Disbrava",
+  "description": "Sistema de auditoria e conferência física de estoque de veículos via chassi, placa e leitura inteligente para as 12 unidades do Grupo Disbrava.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,327 @@
+{
+  "entities": {
+    "Organization": {
+      "title": "Organization",
+      "description": "Workspace corporativo compartilhado do Controller Disbrava (Grupo Disbrava — 12 unidades).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "createdAt", "updatedAt"]
+    },
+    "OrgMember": {
+      "title": "OrgMember",
+      "description": "Conta autenticada membro do workspace Controller Disbrava com perfil RBAC e revogação instantânea.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "login": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "gerente", "auditor", "consulta"]
+        },
+        "unitIds": {
+          "type": "array",
+          "description": "Unidades autorizadas (vazio = todas as 12 unidades)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ativo", "inativo"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "login", "role", "unitIds", "status", "createdAt", "updatedAt"]
+    },
+    "UnitInventory": {
+      "title": "UnitInventory",
+      "description": "Estoque importado do relatório Inventário de Veículos do ERP para uma das 12 unidades oficiais do Grupo Disbrava.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "unitId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "brand": {
+          "type": "string",
+          "enum": ["GM", "HMB", "BYD", "PDV"]
+        },
+        "inventoryDate": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "sourceFileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "reportedTotal": {
+          "type": "number"
+        },
+        "vehicleCount": {
+          "type": "number"
+        },
+        "totalValorNE": {
+          "type": "number"
+        },
+        "totalValorContabil": {
+          "type": "number"
+        },
+        "vehicles": {
+          "type": "array",
+          "description": "Lista normalizada de veículos da unidade."
+        },
+        "updatedByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "unitId",
+        "unitName",
+        "brand",
+        "inventoryDate",
+        "sourceFileName",
+        "reportedTotal",
+        "vehicleCount",
+        "totalValorNE",
+        "totalValorContabil",
+        "vehicles",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditSession": {
+      "title": "AuditSession",
+      "description": "Sessão de auditoria física de estoque por chassi em uma unidade do grupo.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "unitId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "unitName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "auditorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "inventoryDate": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"]
+        },
+        "selectedStockTypes": {
+          "type": "array"
+        },
+        "records": {
+          "type": "array"
+        },
+        "missingNotes": {
+          "type": "array"
+        },
+        "summary": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "unitId",
+        "unitName",
+        "auditorName",
+        "inventoryDate",
+        "status",
+        "selectedStockTypes",
+        "records",
+        "missingNotes",
+        "summary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TeamUser": {
+      "title": "TeamUser",
+      "description": "Cadastro de usuários e auditores do Grupo Disbrava com perfil de acesso e unidades autorizadas.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "login": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "gerente", "auditor", "consulta"]
+        },
+        "unitIds": {
+          "type": "array",
+          "description": "Lista de IDs das unidades autorizadas (vazio = todas as 12 unidades)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ativo", "inativo"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "login",
+        "role",
+        "unitIds",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/orgs/{orgId}": {
+      "schema": {
+        "$ref": "#/entities/Organization"
+      },
+      "description": "Workspace corporativo compartilhado do Controller Disbrava."
+    },
+    "/orgs/{orgId}/members/{memberUid}": {
+      "schema": {
+        "$ref": "#/entities/OrgMember"
+      },
+      "description": "Contas autenticadas da equipe e fonte de verdade RBAC."
+    },
+    "/orgs/{orgId}/unitInventories/{unitDocId}": {
+      "schema": {
+        "$ref": "#/entities/UnitInventory"
+      },
+      "description": "Inventário ERP compartilhado entre PC e celulares para as 12 unidades."
+    },
+    "/orgs/{orgId}/audits/{auditId}": {
+      "schema": {
+        "$ref": "#/entities/AuditSession"
+      },
+      "description": "Sessões compartilhadas de auditoria física por chassi."
+    },
+    "/orgs/{orgId}/teamDirectory/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/TeamUser"
+      },
+      "description": "Diretório compartilhado de auditores e operadores."
+    },
+    "/unitInventories/{inventoryDocId}": {
+      "schema": {
+        "$ref": "#/entities/UnitInventory"
+      },
+      "description": "Inventário legado individual por usuário (mantido protegido para compatibilidade)."
+    },
+    "/audits/{auditId}": {
+      "schema": {
+        "$ref": "#/entities/AuditSession"
+      },
+      "description": "Auditorias legadas individuais por usuário (mantidas protegidas)."
+    },
+    "/teamUsers/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/TeamUser"
+      },
+      "description": "Usuários legados individuais por usuário (mantidos protegidos)."
+    }
+  }
+}

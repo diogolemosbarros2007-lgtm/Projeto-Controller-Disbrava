@@ -1,0 +1,711 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid is string && request.auth.uid.size() > 0;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Master Gate RBAC helpers for /orgs/{orgId}
+    function memberPath(orgId, uid) {
+      return /databases/$(database)/documents/orgs/$(orgId)/members/$(uid);
+    }
+
+    function orgPath(orgId) {
+      return /databases/$(database)/documents/orgs/$(orgId);
+    }
+
+    function isActiveOrgMember(orgId) {
+      return isSignedIn() &&
+        exists(memberPath(orgId, request.auth.uid)) &&
+        get(memberPath(orgId, request.auth.uid)).data.status == 'ativo';
+    }
+
+    function orgMemberRole(orgId) {
+      return get(memberPath(orgId, request.auth.uid)).data.role;
+    }
+
+    function isOrgAdmin(orgId) {
+      return isActiveOrgMember(orgId) && orgMemberRole(orgId) == 'admin';
+    }
+
+    function isOrgManagerOrAdmin(orgId) {
+      return isActiveOrgMember(orgId) && orgMemberRole(orgId) in ['admin', 'gerente'];
+    }
+
+    function canOrgWrite(orgId) {
+      return isActiveOrgMember(orgId) && orgMemberRole(orgId) in ['admin', 'gerente', 'auditor'];
+    }
+
+    // Validation Blueprints
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'inviteCode', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 80 &&
+        (!('inviteCode' in data) || (
+          data.inviteCode is string &&
+          data.inviteCode.size() >= 4 &&
+          data.inviteCode.size() <= 40 &&
+          data.inviteCode.matches('^[A-Z0-9\\-]+$')
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrgMember(data, memberUid) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'login',
+          'role',
+          'unitIds',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'name',
+          'login',
+          'role',
+          'unitIds',
+          'status',
+          'joinCode',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == memberUid &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 100 &&
+        data.login is string &&
+        data.login.size() >= 2 &&
+        data.login.size() <= 100 &&
+        data.role in ['admin', 'gerente', 'auditor', 'consulta'] &&
+        data.unitIds is list &&
+        data.unitIds.size() <= 12 &&
+        (data.unitIds.size() == 0 || data.unitIds[0] is string) &&
+        data.status in ['ativo', 'inativo'] &&
+        (!('joinCode' in data) || (
+          data.joinCode is string &&
+          data.joinCode.size() >= 4 &&
+          data.joinCode.size() <= 40 &&
+          data.joinCode.matches('^[A-Z0-9\\-]+$')
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUnitInventoryBase(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'unitId',
+          'unitName',
+          'brand',
+          'inventoryDate',
+          'sourceFileName',
+          'reportedTotal',
+          'vehicleCount',
+          'totalValorNE',
+          'totalValorContabil',
+          'vehicles',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'unitId',
+          'unitName',
+          'brand',
+          'inventoryDate',
+          'sourceFileName',
+          'reportedTotal',
+          'vehicleCount',
+          'totalValorNE',
+          'totalValorContabil',
+          'vehicles',
+          'updatedByName',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.unitId is string &&
+        data.unitId.size() >= 2 &&
+        data.unitId.size() <= 40 &&
+        data.unitId.matches('^[a-z0-9\\-]+$') &&
+        data.unitName is string &&
+        data.unitName.size() >= 2 &&
+        data.unitName.size() <= 60 &&
+        data.brand in ['GM', 'HMB', 'BYD', 'PDV'] &&
+        data.inventoryDate is string &&
+        data.inventoryDate.size() <= 30 &&
+        data.sourceFileName is string &&
+        data.sourceFileName.size() <= 160 &&
+        data.reportedTotal is number &&
+        data.reportedTotal >= 0 &&
+        data.reportedTotal <= 10000 &&
+        data.vehicleCount is number &&
+        data.vehicleCount >= 0 &&
+        data.vehicleCount <= 1500 &&
+        data.totalValorNE is number &&
+        data.totalValorNE >= 0 &&
+        data.totalValorContabil is number &&
+        data.totalValorContabil >= 0 &&
+        data.vehicles is list &&
+        data.vehicles.size() <= 1500 &&
+        (data.vehicles.size() == 0 || data.vehicles[0] is map) &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 100)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditSessionBase(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'unitId',
+          'unitName',
+          'auditorName',
+          'inventoryDate',
+          'status',
+          'selectedStockTypes',
+          'records',
+          'missingNotes',
+          'summary',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'unitId',
+          'unitName',
+          'auditorName',
+          'inventoryDate',
+          'status',
+          'selectedStockTypes',
+          'records',
+          'missingNotes',
+          'summary',
+          'createdAt',
+          'updatedAt',
+          'completedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.unitId is string &&
+        data.unitId.size() >= 2 &&
+        data.unitId.size() <= 40 &&
+        data.unitId.matches('^[a-z0-9\\-]+$') &&
+        data.unitName is string &&
+        data.unitName.size() >= 2 &&
+        data.unitName.size() <= 60 &&
+        data.auditorName is string &&
+        data.auditorName.size() >= 1 &&
+        data.auditorName.size() <= 100 &&
+        data.inventoryDate is string &&
+        data.inventoryDate.size() <= 30 &&
+        data.status in ['active', 'completed'] &&
+        data.selectedStockTypes is list &&
+        data.selectedStockTypes.size() <= 30 &&
+        (data.selectedStockTypes.size() == 0 || data.selectedStockTypes[0] is string) &&
+        data.records is list &&
+        data.records.size() <= 2000 &&
+        (data.records.size() == 0 || data.records[0] is map) &&
+        data.missingNotes is list &&
+        data.missingNotes.size() <= 1500 &&
+        (data.missingNotes.size() == 0 || data.missingNotes[0] is map) &&
+        data.summary is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp) &&
+        (data.status != 'completed' || (('completedAt' in data) && data.completedAt is timestamp));
+    }
+
+    function isValidTeamUserBase(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'login',
+          'role',
+          'unitIds',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'login',
+          'role',
+          'unitIds',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 100 &&
+        data.login is string &&
+        data.login.size() >= 2 &&
+        data.login.size() <= 100 &&
+        data.role in ['admin', 'gerente', 'auditor', 'consulta'] &&
+        data.unitIds is list &&
+        data.unitIds.size() <= 12 &&
+        (data.unitIds.size() == 0 || data.unitIds[0] is string) &&
+        data.status in ['ativo', 'inativo'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // SHARED TEAM WORKSPACE: /orgs/{orgId}
+    // =========================================================================
+    match /orgs/{orgId} {
+      // Only active members can read org details (prevents inviteCode leak)
+      allow get: if isSignedIn() &&
+        isValidId(orgId) &&
+        isActiveOrgMember(orgId);
+
+      // Atomic bootstrap: first user creates org + own admin member doc in same batch
+      allow create: if isSignedIn() &&
+        isValidId(orgId) &&
+        isValidOrganization(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(memberPath(orgId, request.auth.uid));
+
+      // Only active admin can update org name
+      allow update: if isSignedIn() &&
+        isValidId(orgId) &&
+        isValidOrganization(incoming()) &&
+        isOrgAdmin(orgId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // Authenticated Team Members (RBAC source of truth)
+      match /members/{memberUid} {
+        allow get: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberUid) &&
+          (memberUid == request.auth.uid || isActiveOrgMember(orgId));
+
+        allow list: if isSignedIn() &&
+          isValidId(orgId) &&
+          isActiveOrgMember(orgId);
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberUid) &&
+          isValidOrgMember(incoming(), memberUid) &&
+          memberUid == request.auth.uid &&
+          incoming().status == 'ativo' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            // Branch 1: Atomic initial bootstrap by org creator
+            (
+              incoming().role == 'admin' &&
+              !exists(orgPath(orgId)) &&
+              existsAfter(orgPath(orgId)) &&
+              getAfter(orgPath(orgId)).data.ownerId == request.auth.uid
+            ) ||
+            // Branch 2: Authenticated user joins existing org directly (strictly as 'auditor')
+            (
+              incoming().role == 'auditor' &&
+              exists(orgPath(orgId))
+            )
+          );
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberUid) &&
+          isValidOrgMember(incoming(), memberUid) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Tier 1: Org Admin can manage any member's role, unitIds, status, name
+            (
+              isOrgAdmin(orgId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name',
+                'login',
+                'role',
+                'unitIds',
+                'status',
+                'updatedAt'
+              ])
+            ) ||
+            // Tier 2: Active member can only update their own display name
+            (
+              isActiveOrgMember(orgId) &&
+              memberUid == request.auth.uid &&
+              incoming().role == existing().role &&
+              incoming().status == existing().status &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberUid) &&
+          isOrgAdmin(orgId) &&
+          memberUid != request.auth.uid;
+      }
+
+      // Shared 12-Unit ERP Inventories
+      match /unitInventories/{unitDocId} {
+        allow get: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(unitDocId) &&
+          isActiveOrgMember(orgId);
+
+        allow list: if isSignedIn() &&
+          isValidId(orgId) &&
+          isActiveOrgMember(orgId);
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(unitDocId) &&
+          isValidUnitInventoryBase(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canOrgWrite(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(unitDocId) &&
+          isValidUnitInventoryBase(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().unitId == existing().unitId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canOrgWrite(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'unitName',
+            'brand',
+            'inventoryDate',
+            'sourceFileName',
+            'reportedTotal',
+            'vehicleCount',
+            'totalValorNE',
+            'totalValorContabil',
+            'vehicles',
+            'updatedByName',
+            'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(unitDocId) &&
+          canOrgWrite(orgId);
+      }
+
+      // Shared Yard Audit Sessions
+      match /audits/{auditId} {
+        allow get: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(auditId) &&
+          isActiveOrgMember(orgId);
+
+        allow list: if isSignedIn() &&
+          isValidId(orgId) &&
+          isActiveOrgMember(orgId);
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(auditId) &&
+          isValidAuditSessionBase(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (incoming().status == 'active' && (!('completedAt' in incoming()) || incoming().completedAt == null)) ||
+            (incoming().status == 'completed' && incoming().completedAt == request.time)
+          ) &&
+          canOrgWrite(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(auditId) &&
+          isValidAuditSessionBase(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().unitId == existing().unitId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canOrgWrite(orgId) &&
+          (
+            (
+              isOrgAdmin(orgId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'auditorName',
+                'selectedStockTypes',
+                'status',
+                'records',
+                'missingNotes',
+                'summary',
+                'completedAt',
+                'updatedAt'
+              ])
+            ) ||
+            (
+              existing().status != 'completed' &&
+              (
+                (
+                  incoming().status == 'active' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'auditorName',
+                    'selectedStockTypes',
+                    'records',
+                    'missingNotes',
+                    'summary',
+                    'updatedAt'
+                  ])
+                ) ||
+                (
+                  incoming().status == 'completed' &&
+                  incoming().completedAt == request.time &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status',
+                    'records',
+                    'missingNotes',
+                    'summary',
+                    'completedAt',
+                    'updatedAt'
+                  ])
+                )
+              )
+            )
+          );
+
+        allow delete: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(auditId) &&
+          (isOrgManagerOrAdmin(orgId) || (canOrgWrite(orgId) && existing().ownerId == request.auth.uid));
+      }
+
+      // Shared Team Directory (Operators / Auditors roster)
+      match /teamDirectory/{memberId} {
+        allow get: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberId) &&
+          isActiveOrgMember(orgId);
+
+        allow list: if isSignedIn() &&
+          isValidId(orgId) &&
+          isActiveOrgMember(orgId);
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberId) &&
+          isValidTeamUserBase(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canOrgWrite(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberId) &&
+          isValidTeamUserBase(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canOrgWrite(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'login',
+            'role',
+            'unitIds',
+            'status',
+            'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberId) &&
+          isOrgManagerOrAdmin(orgId);
+      }
+    }
+
+    // =========================================================================
+    // LEGACY PERSONAL COLLECTIONS (Preserved & Strictly Owner-Isolated)
+    // =========================================================================
+    match /unitInventories/{inventoryDocId} {
+      allow get: if isSignedIn() &&
+        isValidId(inventoryDocId) &&
+        existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn() &&
+        existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(inventoryDocId) &&
+        isValidUnitInventoryBase(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(inventoryDocId) &&
+        isValidUnitInventoryBase(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().unitId == existing().unitId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'unitName',
+          'brand',
+          'inventoryDate',
+          'sourceFileName',
+          'reportedTotal',
+          'vehicleCount',
+          'totalValorNE',
+          'totalValorContabil',
+          'vehicles',
+          'updatedByName',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() &&
+        isValidId(inventoryDocId) &&
+        existing().ownerId == request.auth.uid;
+    }
+
+    match /audits/{auditId} {
+      allow get: if isSignedIn() &&
+        isValidId(auditId) &&
+        existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn() &&
+        existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(auditId) &&
+        isValidAuditSessionBase(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (!('completedAt' in incoming()) || incoming().completedAt == null);
+
+      allow update: if isSignedIn() &&
+        isValidId(auditId) &&
+        isValidAuditSessionBase(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().unitId == existing().unitId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status != 'completed' &&
+        (
+          (
+            incoming().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'auditorName',
+              'selectedStockTypes',
+              'records',
+              'missingNotes',
+              'summary',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().status == 'completed' &&
+            incoming().completedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'records',
+              'missingNotes',
+              'summary',
+              'completedAt',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn() &&
+        isValidId(auditId) &&
+        existing().ownerId == request.auth.uid;
+    }
+
+    match /teamUsers/{memberId} {
+      allow get: if isSignedIn() &&
+        isValidId(memberId) &&
+        existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn() &&
+        existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(memberId) &&
+        isValidTeamUserBase(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(memberId) &&
+        isValidTeamUserBase(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'login',
+          'role',
+          'unitIds',
+          'status',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() &&
+        isValidId(memberId) &&
+        existing().ownerId == request.auth.uid;
+    }
+  }
+}
