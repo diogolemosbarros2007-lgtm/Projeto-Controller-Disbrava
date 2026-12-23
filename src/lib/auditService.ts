@@ -213,14 +213,14 @@ export async function ensureOrgMembership(params: {
       login: safeLogin,
       role: 'auditor',
       unitIds: [],
-      status: 'ativo',
+      status: 'inativo',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
     const now = Date.now();
     return {
-      status: 'active',
+      status: 'inactive',
       bootstrapped: false,
       member: {
         uid: params.uid,
@@ -228,7 +228,7 @@ export async function ensureOrgMembership(params: {
         login: safeLogin,
         role: 'auditor',
         unitIds: [],
-        status: 'ativo',
+        status: 'inativo',
         createdAtMs: now,
         updatedAtMs: now,
       },

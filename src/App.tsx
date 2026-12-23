@@ -397,14 +397,43 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Auth listener — cloud-only shared workspace (no Modo Local)
+  // Auth listener — cloud-only shared workspace with 4-hour session expiration
   useEffect(() => {
+    const SESSION_EXPIRY_MS = 4 * 60 * 60 * 1000; // 4 hours
+    const SESSION_KEY = 'controller_disbrava_session_start_ms';
+
+    const checkSessionExpiry = () => {
+      try {
+        const raw = window.localStorage.getItem(SESSION_KEY);
+        const now = Date.now();
+        if (!raw) {
+          window.localStorage.setItem(SESSION_KEY, String(now));
+          return;
+        }
+        const startedAt = Number(raw);
+        if (Number.isFinite(startedAt) && now - startedAt > SESSION_EXPIRY_MS) {
+          window.localStorage.removeItem(SESSION_KEY);
+          void signOut(auth);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
         setCloudState('connecting');
         setCloudErrorMsg(null);
+        try {
+          const raw = window.localStorage.getItem(SESSION_KEY);
+          if (!raw) {
+            window.localStorage.setItem(SESSION_KEY, String(Date.now()));
+          }
+        } catch {
+          // Ignore
+        }
       } else {
         setCloudState('connecting');
         setCloudErrorMsg(null);
@@ -419,9 +448,21 @@ export default function App() {
         setShowGroupMissingModal(false);
         setGroupMissingPrintScope(null);
         migratedForUidRef.current = null;
+        try {
+          window.localStorage.removeItem(SESSION_KEY);
+        } catch {
+          // Ignore
+        }
       }
     });
-    return () => unsub();
+
+    checkSessionExpiry();
+    const interval = window.setInterval(checkSessionExpiry, 60000); // Check every minute
+
+    return () => {
+      unsub();
+      window.clearInterval(interval);
+    };
   }, []);
 
   // Verify or bootstrap membership in /orgs/disbrava-grupo when signed in
@@ -1523,22 +1564,32 @@ export default function App() {
   if (cloudState === 'inactive') {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
-        <div className="bg-white border border-rose-200 rounded-2xl p-7 max-w-md w-full space-y-4">
-          <div className="flex items-center gap-2.5 text-rose-700 font-bold text-sm">
+        <div className="bg-white border border-amber-200 rounded-2xl p-7 max-w-md w-full space-y-4 shadow-sm">
+          <div className="flex items-center gap-2.5 text-amber-700 font-bold text-sm">
             <AlertCircle className="w-5 h-5 shrink-0" />
-            <span>Acesso inativado</span>
+            <span>Cadastro aguardando aprovação</span>
           </div>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Seu acesso à nuvem compartilhada foi inativado pelo administrador do Grupo Disbrava.
+            Sua conta foi criada com sucesso, mas novos cadastros precisam ser ativados pelo Administrador do Grupo Disbrava antes de acessar o estoque.
           </p>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-sm font-semibold text-white cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            Sair desta conta
-          </button>
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void resolveCloudMembership(user)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0D62F5] hover:bg-[#0952D1] text-sm font-semibold text-white cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Verificar aprovação
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Sair da conta
+            </button>
+          </div>
         </div>
       </div>
     );

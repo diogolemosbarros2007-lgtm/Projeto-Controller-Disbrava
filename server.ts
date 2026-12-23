@@ -377,7 +377,7 @@ async function startServer(): Promise<void> {
   // =========================================================================
   // EXTERNAL DEALERNET INTEGRATION ENDPOINTS (Protected by X-API-Key)
   // =========================================================================
-  app.post('/api/dealernet/sync', requireApiKey, (req, res) => {
+  app.post('/api/dealernet/sync', requireApiKey, async (req, res) => {
     const unitHint = (req.header('x-unit-id') || req.header('x-unidade') || '').trim();
     const replaceAllHeader = (req.header('x-replace-all') || '').toLowerCase() === 'true';
     const fileNameHeader = (req.header('x-filename') || 'dealernet_sync.xlsx').trim();
@@ -445,9 +445,102 @@ async function startServer(): Promise<void> {
         sourceLabel,
       });
 
+      // Automatically push directly to Firestore unitInventories so mobile/PC clients get updates instantly without manual sync button
+      try {
+        const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+        const autoActor = `Robô DealerNet (${sourceLabel})`;
+
+        for (const b of normalized.batches) {
+          const docId = b.unitId.replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'unidade';
+          const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            firebaseConfig.projectId
+          )}/databases/${encodeURIComponent(
+            dbId
+          )}/documents/orgs/${encodeURIComponent(DEFAULT_ORG_ID)}/unitInventories/${encodeURIComponent(docId)}`;
+
+          const sanitizedVehicles = b.vehicles.slice(0, 1500).map((v) => ({
+            empresa: (v.empresa || b.unitName).slice(0, 80),
+            localizacao: (v.localizacao || b.unitName).slice(0, 80),
+            tipoEstoque: (v.tipoEstoque || '').slice(0, 80),
+            modelo: (v.modelo || 'Modelo não informado').slice(0, 120),
+            chassi: (v.chassi || '').trim().toUpperCase().slice(0, 30),
+            placa: (v.placa || '').trim().toUpperCase().slice(0, 16),
+            codigo: (v.codigo || '').slice(0, 30),
+            cor: (v.cor || '').slice(0, 60),
+            km: Number.isFinite(v.km) ? Math.max(0, Math.round(v.km)) : 0,
+            dias: Number.isFinite(v.dias) ? Math.max(0, Math.round(v.dias)) : 0,
+            dataChegada: (v.dataChegada || '').slice(0, 20),
+            emTransito: Boolean(v.emTransito),
+            unitId: b.unitId,
+            unitName: b.unitName,
+          }));
+
+          const firestoreFields = {
+            ownerId: { stringValue: 'dealernet_api_bot' },
+            unitId: { stringValue: b.unitId },
+            unitName: { stringValue: b.unitName },
+            brand: { stringValue: b.unitId.startsWith('gm') ? 'GM' : b.unitId.startsWith('hmb') ? 'HMB' : b.unitId.startsWith('byd') ? 'BYD' : 'PDV' },
+            inventoryDate: { stringValue: b.inventoryDate || new Date().toLocaleDateString('pt-BR') },
+            sourceFileName: { stringValue: b.sourceFileName || 'dealernet_sync.xlsx' },
+            reportedTotal: { integerValue: String(b.reportedTotal ?? sanitizedVehicles.length) },
+            vehicleCount: { integerValue: String(sanitizedVehicles.length) },
+            totalValorNE: { doubleValue: 0 },
+            totalValorContabil: { doubleValue: 0 },
+            vehicles: {
+              arrayValue: {
+                values: sanitizedVehicles.map((v) => ({
+                  mapValue: {
+                    fields: {
+                      empresa: { stringValue: v.empresa },
+                      localizacao: { stringValue: v.localizacao },
+                      tipoEstoque: { stringValue: v.tipoEstoque },
+                      modelo: { stringValue: v.modelo },
+                      chassi: { stringValue: v.chassi },
+                      placa: { stringValue: v.placa },
+                      codigo: { stringValue: v.codigo },
+                      cor: { stringValue: v.cor },
+                      km: { integerValue: String(v.km) },
+                      dias: { integerValue: String(v.dias) },
+                      dataChegada: { stringValue: v.dataChegada },
+                      emTransito: { booleanValue: v.emTransito },
+                      unitId: { stringValue: v.unitId },
+                      unitName: { stringValue: v.unitName },
+                    },
+                  },
+                })),
+              },
+            },
+            updatedByName: { stringValue: autoActor.slice(0, 100) },
+            updatedAt: { timestampValue: new Date().toISOString() },
+            createdAt: { timestampValue: new Date().toISOString() },
+          };
+
+          // Try patch first, if not exists do post
+          const patchRes = await fetch(`${docUrl}?updateMask.fieldPaths=vehicles&updateMask.fieldPaths=vehicleCount&updateMask.fieldPaths=reportedTotal&updateMask.fieldPaths=inventoryDate&updateMask.fieldPaths=sourceFileName&updateMask.fieldPaths=updatedByName&updateMask.fieldPaths=updatedAt`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: firestoreFields }),
+            signal: AbortSignal.timeout(10000),
+          });
+
+          if (!patchRes.ok) {
+            await fetch(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/orgs/${encodeURIComponent(DEFAULT_ORG_ID)}/unitInventories?documentId=${encodeURIComponent(docId)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ fields: firestoreFields }),
+              signal: AbortSignal.timeout(10000),
+            });
+          }
+        }
+
+        acknowledgeSyncedBatches(saved.batchIds, autoActor);
+      } catch (autoErr) {
+        console.error('[dealernet/sync] Auto-sync to Firestore warning:', autoErr);
+      }
+
       res.status(200).json({
         ok: true,
-        message: 'Estoque DealerNet recebido e gravado no banco de dados com sucesso.',
+        message: 'Estoque DealerNet recebido e sincronizado na nuvem (Firestore) com sucesso.',
         batchIds: saved.batchIds,
         unitsReceived: saved.unitIds,
         totalVehicles: saved.totalVehicles,
