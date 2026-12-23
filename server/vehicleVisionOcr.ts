@@ -167,45 +167,102 @@ export function normalizeGlassVin(raw: string): string {
   return s;
 }
 
-const SYSTEM_INSTRUCTION = `Você é um leitor óptico (OCR) automotivo especializado em auditoria física de estoque de concessionárias brasileiras.
-Sua tarefa é examinar a foto de um veículo, placa, para-brisa, vidro lateral, etiqueta de porta ou chaveiro e extrair com máxima precisão:
-1. fullVin: chassi completo de 17 caracteres (ex.: 9BGEY43T0TB157697). Lembre que VIN nunca usa letras I, O ou Q (use 1 e 0).
-2. glassVin: gravação do chassi no vidro (VIS), geralmente entre asteriscos como *TB157697* ou *G123456* (comumente 1 ou 2 letras + 6 números, mas pode variar de 6 a 10 caracteres alfanuméricos). Remova asteriscos e espaços.
-3. plate: placa brasileira, padrão Mercosul (3 letras, 1 número, 1 letra, 2 números — ex.: SZW0F09) ou padrão antigo (3 letras e 4 números — ex.: ABC1234). Ignore as palavras BRASIL, BR ou nome da cidade/estado.
-
-Regras importantes:
-- Se na mesma foto do vidro aparecerem tanto o chassi completo de 17 dígitos quanto a gravação curta no vidro (ex.: *TB157697* e 9BGEY43T0TB157697), preencha AMBOS os campos (fullVin e glassVin) e confira se o final do fullVin bate com o glassVin para eliminar dúvidas de reflexo!
-- Não invente caracteres que não existam na imagem. Se não houver placa nem chassi legível, devolva strings vazias e detectedType = "nenhum".
-- Responda estritamente no JSON especificado.`;
+const SYSTEM_INSTRUCTION = `OCR automotivo brasileiro para auditoria de concessionária.
+Extraia da foto de placa, vidro, para-brisa ou etiqueta:
+- fullVin: chassi completo de 17 caracteres (sem letras I, O ou Q; use 1 e 0).
+- glassVin: chassi curto gravado no vidro sem asteriscos (ex: TB157697 ou G123456).
+- plate: placa brasileira de 7 caracteres sem hífen (Mercosul ex SZW0F09 ou antiga ex ABC1234). Ignore BRASIL/BR.
+Se aparecerem fullVin e glassVin na mesma foto, preencha ambos. Deixe vazio o que não existir. Não invente caracteres. Responda só o JSON.`;
 
 const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
-    fullVin: {
-      type: 'string',
-      description: 'Chassi completo de 17 caracteres se visível na imagem, senão string vazia.',
-    },
-    glassVin: {
-      type: 'string',
-      description: 'Chassi curto gravado no vidro (ex: TB157697 ou G123456) sem asteriscos, senão string vazia.',
-    },
-    plate: {
-      type: 'string',
-      description: 'Placa brasileira de 7 caracteres sem hífen (ex: SZW0F09), senão string vazia.',
-    },
-    detectedType: {
-      type: 'string',
-      enum: ['chassi_completo', 'chassi_vidro', 'placa', 'nenhum'],
-      description: 'Tipo principal identificado na foto.',
-    },
-    confidence: {
-      type: 'string',
-      enum: ['alta', 'media', 'baixa'],
-      description: 'Nível de confiança da leitura visual.',
-    },
+    fullVin: { type: 'string' },
+    glassVin: { type: 'string' },
+    plate: { type: 'string' },
   },
-  required: ['fullVin', 'glassVin', 'plate', 'detectedType', 'confidence'],
+  required: ['fullVin', 'glassVin', 'plate'],
 };
+
+function buildOcrResultFromRawText(rawText: string): VehicleVisionOcrResult {
+  if (!rawText) {
+    return {
+      bestCode: '',
+      detectedType: 'nenhum',
+      confidence: 'baixa',
+      fullVin: '',
+      glassVin: '',
+      plate: '',
+      candidates: [],
+    };
+  }
+
+  let parsed: {
+    fullVin?: string;
+    glassVin?: string;
+    plate?: string;
+  };
+
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    const match = rawText.match(/\{[\s\S]*\}/);
+    parsed = match ? JSON.parse(match[0]) : {};
+  }
+
+  const fullVin = normalizeFullVin(parsed.fullVin || '');
+  const plate = normalizeBrazilianPlate(parsed.plate || '');
+  let glassVin = normalizeGlassVin(parsed.glassVin || '');
+
+  const candidateSet = new Set<string>();
+  if (fullVin) candidateSet.add(fullVin);
+  if (plate) candidateSet.add(plate);
+  if (glassVin) {
+    if (glassVin !== plate) {
+      candidateSet.add(glassVin);
+    } else {
+      glassVin = '';
+    }
+  }
+  if (fullVin && !glassVin) {
+    candidateSet.add(fullVin.slice(-8));
+  }
+
+  let bestCode = '';
+  let detectedType: VehicleOcrDetectedType = 'nenhum';
+
+  if (fullVin) {
+    bestCode = fullVin;
+    detectedType = 'chassi_completo';
+  } else if (plate) {
+    bestCode = plate;
+    detectedType = 'placa';
+  } else if (glassVin) {
+    bestCode = glassVin;
+    detectedType = 'chassi_vidro';
+  } else {
+    const fallbackVin = normalizeGlassVin(parsed.fullVin || '');
+    if (fallbackVin) {
+      bestCode = fallbackVin;
+      glassVin = fallbackVin;
+      detectedType = 'chassi_vidro';
+      candidateSet.add(fallbackVin);
+    }
+  }
+
+  const confidence: 'alta' | 'media' | 'baixa' =
+    fullVin || plate ? 'alta' : glassVin ? 'media' : 'baixa';
+
+  return {
+    bestCode,
+    detectedType,
+    confidence,
+    fullVin,
+    glassVin,
+    plate,
+    candidates: Array.from(candidateSet),
+  };
+}
 
 export async function recognizeVehicleCodeFromImage(params: {
   imageBase64: string;
@@ -234,7 +291,7 @@ export async function recognizeVehicleCodeFromImage(params: {
     },
     {
       type: 'text' as const,
-      text: 'Leia a placa do veículo e/ou o chassi (completo de 17 dígitos e/ou gravação curta no vidro) presentes nesta imagem e retorne o JSON.',
+      text: 'Leia a placa e/ou chassi.',
     },
   ];
 
@@ -244,9 +301,11 @@ export async function recognizeVehicleCodeFromImage(params: {
     schema: RESPONSE_SCHEMA,
   };
 
-  const attempts: Array<{ model: string; thinkingLevel?: 'low' }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: 'low' },
+  // Primary: gemini-3.5-flash-lite (no thinking overhead -> ~1-3s latency & high OCR accuracy)
+  // Fallback: gemini-helium minimal only if lite fails transiently
+  const attempts: Array<{ model: string; thinkingLevel?: 'minimal' }> = [
     { model: 'gemini-3.5-flash-lite' },
+    { model: 'gemini-helium', thinkingLevel: 'minimal' },
   ];
 
   let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
@@ -278,7 +337,7 @@ export async function recognizeVehicleCodeFromImage(params: {
       if (!isTransient || i === attempts.length - 1) {
         throw err;
       }
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 200));
     }
   }
 
@@ -286,92 +345,5 @@ export async function recognizeVehicleCodeFromImage(params: {
     throw lastError ?? new Error('Falha ao consultar o serviço de leitura visual.');
   }
 
-  const rawText = (interaction.output_text ?? '').trim();
-  if (!rawText) {
-    return {
-      bestCode: '',
-      detectedType: 'nenhum',
-      confidence: 'baixa',
-      fullVin: '',
-      glassVin: '',
-      plate: '',
-      candidates: [],
-    };
-  }
-
-  let parsed: {
-    fullVin?: string;
-    glassVin?: string;
-    plate?: string;
-    detectedType?: string;
-    confidence?: string;
-  };
-
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    const match = rawText.match(/\{[\s\S]*\}/);
-    parsed = match ? JSON.parse(match[0]) : {};
-  }
-
-  const fullVin = normalizeFullVin(parsed.fullVin || '');
-  const plate = normalizeBrazilianPlate(parsed.plate || '');
-  let glassVin = normalizeGlassVin(parsed.glassVin || '');
-
-  // If fullVin was detected and glassVin wasn't, also derive the 8-char & 7-char VIS suffixes as secondary candidates
-  const candidateSet = new Set<string>();
-  if (fullVin) candidateSet.add(fullVin);
-  if (plate) candidateSet.add(plate);
-  if (glassVin) {
-    // Avoid duplicating a plate as glassVin
-    if (glassVin !== plate) {
-      candidateSet.add(glassVin);
-    } else {
-      glassVin = '';
-    }
-  }
-  if (fullVin && !glassVin) {
-    candidateSet.add(fullVin.slice(-8));
-  }
-
-  // Determine bestCode & detectedType deterministically
-  let bestCode = '';
-  let detectedType: VehicleOcrDetectedType = 'nenhum';
-
-  if (fullVin) {
-    bestCode = fullVin;
-    detectedType = 'chassi_completo';
-  } else if (plate) {
-    bestCode = plate;
-    detectedType = 'placa';
-  } else if (glassVin) {
-    bestCode = glassVin;
-    detectedType = 'chassi_vidro';
-  } else {
-    // Fallback: if model put a valid partial VIN inside fullVin (e.g., 7-16 chars)
-    const fallbackVin = normalizeGlassVin(parsed.fullVin || '');
-    if (fallbackVin) {
-      bestCode = fallbackVin;
-      glassVin = fallbackVin;
-      detectedType = 'chassi_vidro';
-      candidateSet.add(fallbackVin);
-    }
-  }
-
-  const confidence: 'alta' | 'media' | 'baixa' =
-    parsed.confidence === 'alta' || parsed.confidence === 'media' || parsed.confidence === 'baixa'
-      ? parsed.confidence
-      : bestCode
-      ? 'media'
-      : 'baixa';
-
-  return {
-    bestCode,
-    detectedType,
-    confidence,
-    fullVin,
-    glassVin,
-    plate,
-    candidates: Array.from(candidateSet),
-  };
+  return buildOcrResultFromRawText((interaction.output_text ?? '').trim());
 }

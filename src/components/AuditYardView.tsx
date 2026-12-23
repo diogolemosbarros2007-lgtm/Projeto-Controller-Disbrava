@@ -642,11 +642,9 @@ export function AuditYardView({
         formatsToSupport: [
           Html5QrcodeSupportedFormats.CODE_128,
           Html5QrcodeSupportedFormats.CODE_39,
-          Html5QrcodeSupportedFormats.QR_CODE,
           Html5QrcodeSupportedFormats.EAN_13,
           Html5QrcodeSupportedFormats.ITF,
           Html5QrcodeSupportedFormats.CODABAR,
-          Html5QrcodeSupportedFormats.DATA_MATRIX,
         ],
       });
       scannerRef.current = scanner;
@@ -740,7 +738,7 @@ export function AuditYardView({
 
     setOcrBusy(true);
     try {
-      const frame = captureVideoFrameToJpegBase64(videoEl, 1400);
+      const frame = captureVideoFrameToJpegBase64(videoEl, 1024);
       const ocr = await recognizeVehicleCodeFromServer(frame);
       await applyVisualOcrResult(ocr);
     } catch (err) {
@@ -757,24 +755,18 @@ export function AuditYardView({
   const handlePhotoScan = async (file: File) => {
     setCameraError(null);
     setOcrNotice(null);
+    setOcrBusy(true);
 
-    // 1. Try instant offline barcode / QR / DataMatrix decode first
     try {
-      const fileScanner = new Html5Qrcode('disbrava-file-scanner', { verbose: false });
-      const decoded = await fileScanner.scanFile(file, false);
-      fileScanner.clear();
-      if (decoded && decoded.trim()) {
-        await handleScanCode(decoded);
+      // 1. Hardware-accelerated resize (1024px JPEG) + instant (~20ms) native BarcodeDetector check
+      const compressed = await compressImageFileToJpegBase64(file, 1024);
+      if (compressed.nativeBarcode) {
+        setOcrNotice(`Código lido: ${compressed.nativeBarcode}`);
+        await handleScanCode(compressed.nativeBarcode);
         return;
       }
-    } catch {
-      // No barcode/QR detected in image — seamlessly fall back to visual plate/VIN OCR below
-    }
 
-    // 2. Visual AI reading for license plates, etched glass VINs (*TB157697*), and full 17-char VINs
-    setOcrBusy(true);
-    try {
-      const compressed = await compressImageFileToJpegBase64(file, 1400);
+      // 2. Send compact JPEG directly to fast visual OCR (plates, glass VINs, 17-char VINs)
       const ocr = await recognizeVehicleCodeFromServer(compressed);
       await applyVisualOcrResult(ocr);
     } catch (err) {
@@ -1413,41 +1405,25 @@ export function AuditYardView({
                 Conferir
               </button>
 
-              {cameraOpen ? (
-                <button
-                  type="button"
-                  onClick={() => void stopCamera()}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl cursor-pointer min-h-[48px] whitespace-nowrap"
-                >
-                  <CameraOff className="w-4 h-4" />
-                  <span className="hidden sm:inline">Fechar</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void startCamera()}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 text-sm font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl cursor-pointer min-h-[48px] whitespace-nowrap"
-                  title="Ler código de barras ou QR pela câmera"
-                >
-                  <Camera className="w-4 h-4 text-[#0D62F5]" />
-                  <span>Câmera</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => photoInputRef.current?.click()}
                 disabled={ocrBusy}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-3 text-sm font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 rounded-xl cursor-pointer min-h-[48px] whitespace-nowrap"
-                title="Fotografar placa, chassi no vidro ou código de barras"
-                aria-label="Fotografar placa, chassi no vidro ou código de barras"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-[#0D62F5] hover:bg-[#0952D1] disabled:opacity-60 rounded-xl transition-colors cursor-pointer min-h-[48px] whitespace-nowrap"
+                title="Tirar foto da placa ou chassi gravado no vidro"
+                aria-label="Tirar foto da placa ou chassi gravado no vidro"
               >
                 {ocrBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#0D62F5]" />
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Lendo chassi / placa...</span>
+                  </>
                 ) : (
-                  <ImagePlus className="w-4 h-4 text-[#0D62F5]" />
+                  <>
+                    <Camera className="w-4 h-4" />
+                    <span>Tirar Foto (Placa / Chassi)</span>
+                  </>
                 )}
-                <span className="hidden sm:inline">{ocrBusy ? 'Lendo...' : 'Foto'}</span>
               </button>
 
               <button
@@ -1463,11 +1439,10 @@ export function AuditYardView({
           </form>
 
           <p className="text-xs text-slate-500">
-            Lê <strong>placa</strong> (ex.:{' '}
-            <span className="font-mono font-semibold text-slate-700">SZW0F09</span>),{' '}
-            <strong>chassi no vidro</strong> (ex.:{' '}
+            Digite o código ou toque em <strong>Tirar Foto</strong> para ler a <strong>placa</strong> (ex.:{' '}
+            <span className="font-mono font-semibold text-slate-700">SZW0F09</span>) ou o <strong>chassi no vidro</strong> (ex.:{' '}
             <span className="font-mono font-semibold text-slate-700">TB157697</span> ou{' '}
-            <span className="font-mono font-semibold text-slate-700">G123456</span>), chassi completo ou código de barras pela <strong>Câmera</strong> ou por <strong>Foto</strong>.
+            <span className="font-mono font-semibold text-slate-700">G123456</span>) instantaneamente.
           </p>
 
           <input

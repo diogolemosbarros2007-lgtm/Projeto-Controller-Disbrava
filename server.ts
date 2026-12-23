@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -153,6 +154,16 @@ async function verifyAuthenticatedManager(
   }
 }
 
+const ACTIVE_MEMBER_AUTH_CACHE = new Map<
+  string,
+  { uid: string; role: string; expiresAt: number }
+>();
+const ACTIVE_MEMBER_CACHE_TTL_MS = 120_000;
+
+function hashTokenForCache(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
 /**
  * Verifies any active authenticated member (Admin, Gerente, or Auditor)
  * for operational yard endpoints like visual plate/VIN OCR.
@@ -168,6 +179,13 @@ async function verifyAuthenticatedActiveMember(
     return { ok: false, status: 401, error: 'Sessão não autenticada. Faça login primeiro.' };
   }
 
+  const cacheKey = hashTokenForCache(idToken);
+  const now = Date.now();
+  const cached = ACTIVE_MEMBER_AUTH_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return { ok: true, uid: cached.uid, role: cached.role };
+  }
+
   try {
     const lookupUrl = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
       firebaseConfig.apiKey
@@ -180,6 +198,7 @@ async function verifyAuthenticatedActiveMember(
     });
 
     if (!lookupRes.ok) {
+      ACTIVE_MEMBER_AUTH_CACHE.delete(cacheKey);
       return { ok: false, status: 401, error: 'Token de sessão inválido ou expirado.' };
     }
 
@@ -205,6 +224,7 @@ async function verifyAuthenticatedActiveMember(
     });
 
     if (!memberRes.ok) {
+      ACTIVE_MEMBER_AUTH_CACHE.delete(cacheKey);
       return {
         ok: false,
         status: 403,
@@ -222,12 +242,24 @@ async function verifyAuthenticatedActiveMember(
     const role = memberDoc.fields?.role?.stringValue || '';
     const status = memberDoc.fields?.status?.stringValue || '';
     if (status !== 'ativo' || (role !== 'admin' && role !== 'gerente' && role !== 'auditor')) {
+      ACTIVE_MEMBER_AUTH_CACHE.delete(cacheKey);
       return {
         ok: false,
         status: 403,
         error: 'Apenas operadores ativos (Auditor, Gerente ou Admin) podem usar a leitura visual.',
       };
     }
+
+    if (ACTIVE_MEMBER_AUTH_CACHE.size > 300) {
+      for (const [k, v] of ACTIVE_MEMBER_AUTH_CACHE) {
+        if (v.expiresAt <= now) ACTIVE_MEMBER_AUTH_CACHE.delete(k);
+      }
+    }
+    ACTIVE_MEMBER_AUTH_CACHE.set(cacheKey, {
+      uid,
+      role,
+      expiresAt: now + ACTIVE_MEMBER_CACHE_TTL_MS,
+    });
 
     return { ok: true, uid, role };
   } catch {
